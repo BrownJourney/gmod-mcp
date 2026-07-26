@@ -10,16 +10,109 @@ console commands inside a running instance of the game.
   writes answers back.
 - `server/` — the Node/TypeScript MCP server that talks to those directories.
 
+## Requirements
+
+- Garry's Mod, with this repository placed in `garrysmod/addons/`.
+- Node.js 20 or newer, with `npm`. Check with `node --version`. If the command is
+  not found, install it:
+  - Windows: `winget install OpenJS.NodeJS.LTS`, or the installer from
+    <https://nodejs.org/>.
+  - macOS: `brew install node`.
+  - Linux: your distribution's package, or
+    <https://github.com/nvm-sh/nvm> for a per-user install.
+
+  Open a new terminal afterwards so the updated `PATH` takes effect.
+
 ## Setup
 
 1. Add `-condebug` to the GMod launch options in Steam and restart the game.
    Without it the engine writes no `console.log` and `gmod_log` has nothing to read.
 2. `cd server && npm install && npm run build`
-3. Register the server:
+3. Register the server with your agent — see below.
 
-   ```
-   claude mcp add gmod --scope user -- node "<path to>/gmod_mcp/server/dist/index.js"
-   ```
+### Claude Code
+
+```
+claude mcp add gmod --scope user -- node "<path to>/gmod_mcp/server/dist/index.js"
+```
+
+### Codex CLI
+
+```
+codex mcp add gmod -- node "<path to>/gmod_mcp/server/dist/index.js"
+```
+
+Or by hand in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.gmod]
+command = "node"
+args = ["<path to>/gmod_mcp/server/dist/index.js"]
+```
+
+### Cursor
+
+`~/.cursor/mcp.json` for every project, `.cursor/mcp.json` for one:
+
+```json
+{
+  "mcpServers": {
+    "gmod": {
+      "command": "node",
+      "args": ["<path to>/gmod_mcp/server/dist/index.js"]
+    }
+  }
+}
+```
+
+### Windsurf
+
+Same JSON as Cursor, in `~/.codeium/windsurf/mcp_config.json`.
+
+### Gemini CLI
+
+Same `mcpServers` block, merged into `~/.gemini/settings.json`.
+
+### VS Code (GitHub Copilot)
+
+`.vscode/mcp.json` — note the key is `servers`, not `mcpServers`:
+
+```json
+{
+  "servers": {
+    "gmod": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["<path to>/gmod_mcp/server/dist/index.js"]
+    }
+  }
+}
+```
+
+### Zed
+
+In `settings.json`:
+
+```json
+{
+  "context_servers": {
+    "gmod": {
+      "command": { "path": "node", "args": ["<path to>/gmod_mcp/server/dist/index.js"] }
+    }
+  }
+}
+```
+
+### Anything else
+
+The server speaks MCP over stdio and takes no arguments of its own, so any
+client works with the same two pieces: the command `node` and the single
+argument `<path to>/gmod_mcp/server/dist/index.js`. Add `GMOD_DIR` to the
+server's environment if the addon does not live under your `garrysmod`
+directory.
+
+On Windows, write paths in JSON with forward slashes or doubled backslashes —
+`C:/Steam/.../gmod_mcp/server/dist/index.js`.
 
 ## Tools
 
