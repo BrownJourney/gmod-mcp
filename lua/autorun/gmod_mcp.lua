@@ -1,0 +1,184 @@
+-- gmod_mcp: file-based bridge between a running Garry's Mod and an MCP server.
+-- Requests arrive as JSON files under data/gmod_mcp/<realm>/in/ and answers go
+-- back to out/ with a marker in done/, because Lua has no atomic file write.
+
+local REALM = SERVER and "sv" or "cl"
+local ROOT = "gmod_mcp/" .. REALM
+local IN_DIR = ROOT .. "/in"
+local OUT_DIR = ROOT .. "/out"
+local DONE_DIR = ROOT .. "/done"
+
+local POLL_INTERVAL = 0.1
+local HEARTBEAT_INTERVAL = 1
+local MAX_TABLE_KEYS = 32
+
+local function ensureDirs()
+    file.CreateDir("gmod_mcp")
+    file.CreateDir(ROOT)
+    file.CreateDir(IN_DIR)
+    file.CreateDir(OUT_DIR)
+    file.CreateDir(DONE_DIR)
+end
+
+-- Leftovers from a previous session must never be executed.
+local function purge(dir)
+    local files = file.Find(dir .. "/*", "DATA")
+    if not files then return end
+    for _, name in ipairs(files) do
+        file.Delete(dir .. "/" .. name)
+    end
+end
+
+-- Human-readable one-line rendering. Tables are expanded one level only;
+-- anything deeper is the caller's job to ask for explicitly.
+local function describe(value, depth)
+    depth = depth or 0
+    local t = type(value)
+    if t == "string" then return string.format("%q", value) end
+    if t == "number" or t == "boolean" or t == "nil" then return tostring(value) end
+    if t == "table" then
+        if depth >= 1 then return "{...}" end
+        local parts = {}
+        for k, v in pairs(value) do
+            if #parts >= MAX_TABLE_KEYS then
+                parts[#parts + 1] = "..."
+                break
+            end
+            parts[#parts + 1] = tostring(k) .. " = " .. describe(v, depth + 1)
+        end
+        return "{ " .. table.concat(parts, ", ") .. " }"
+    end
+    return tostring(value)
+end
+
+local function runLua(code)
+    local out = {}
+    -- __newindex is _G so that a global assignment inside the chunk lands in the
+    -- real global table, the way it would in the console.
+    local env = setmetatable({}, { __index = _G, __newindex = _G })
+
+    -- rawset, never `env.x = ...`: env holds no rawkey for these names, so a
+    -- plain assignment fires __newindex and writes the capture closures into the
+    -- real _G, permanently breaking print/Msg/MsgN for the whole game.
+    rawset(env, "Msg", function(...)
+        for i = 1, select("#", ...) do
+            out[#out + 1] = tostring((select(i, ...)))
+        end
+    end)
+    rawset(env, "print", function(...)
+        local n = select("#", ...)
+        for i = 1, n do
+            out[#out + 1] = tostring((select(i, ...)))
+            if i < n then out[#out + 1] = "\t" end
+        end
+        out[#out + 1] = "\n"
+    end)
+    rawset(env, "MsgN", rawget(env, "print"))
+
+    local chunk, compileError = CompileString(code, "gmod_mcp", false)
+    if not chunk then
+        return { ok = false, error = tostring(compileError), output = table.concat(out) }
+    end
+
+    setfenv(chunk, env)
+    local returned = { pcall(chunk) }
+    local ok = table.remove(returned, 1)
+    if not ok then
+        return {
+            ok = false,
+            error = tostring(returned[1]),
+            output = table.concat(out),
+        }
+    end
+
+    local rendered = {}
+    for i = 1, #returned do
+        rendered[i] = describe(returned[i])
+    end
+    return {
+        ok = true,
+        result = #rendered > 0 and table.concat(rendered, ", ") or "nil",
+        output = table.concat(out),
+    }
+end
+
+local function runCmd(cmd)
+    if SERVER then
+        game.ConsoleCommand(cmd .. "\n")
+        return { ok = true, result = "sent to server console" }
+    end
+    local ply = LocalPlayer()
+    if not IsValid(ply) then
+        return { ok = false, error = "LocalPlayer is not valid yet" }
+    end
+    ply:ConCommand(cmd)
+    return { ok = true, result = "sent to client console" }
+end
+
+-- include, not lua_openscript: the clientside lua_* commands are blocked unless
+-- sv_allowcslua is 1, which cannot be set on a server you do not control.
+local function runInclude(mountedPath)
+    local ok, err = pcall(include, mountedPath)
+    if not ok then
+        return { ok = false, error = tostring(err) }
+    end
+    return { ok = true, result = "included " .. mountedPath }
+end
+
+local function respond(id, response)
+    response.id = id
+    file.Write(OUT_DIR .. "/" .. id .. ".json", util.TableToJSON(response))
+    file.Write(DONE_DIR .. "/" .. id .. ".json", "1")
+end
+
+local function handle(name)
+    local id = string.sub(name, 1, -6) -- strip ".json"
+    local raw = file.Read(IN_DIR .. "/" .. name, "DATA")
+    file.Delete(IN_DIR .. "/" .. name)
+    if not raw then return end
+
+    local request = util.JSONToTable(raw)
+    if not request then
+        respond(id, { ok = false, error = "request was not valid JSON" })
+        return
+    end
+
+    local response
+    local op = request.op
+    if op == "ping" then
+        response = { ok = true, result = "pong" }
+    elseif op == "lua" then
+        response = runLua(request.code or "")
+    elseif op == "cmd" then
+        response = runCmd(request.cmd or "")
+    elseif op == "include" then
+        response = runInclude(request.path or "")
+    else
+        response = { ok = false, error = "unknown op: " .. tostring(op) }
+    end
+    respond(id, response)
+end
+
+ensureDirs()
+purge(IN_DIR)
+purge(OUT_DIR)
+purge(DONE_DIR)
+
+timer.Create("gmod_mcp_poll", POLL_INTERVAL, 0, function()
+    local files = file.Find(IN_DIR .. "/*.json", "DATA")
+    if not files then return end
+    for _, name in ipairs(files) do
+        handle(name)
+    end
+end)
+
+timer.Create("gmod_mcp_heartbeat", HEARTBEAT_INTERVAL, 0, function()
+    file.Write(ROOT .. "/alive.json", util.TableToJSON({
+        realm = REALM,
+        map = game.GetMap(),
+        gamemode = engine.ActiveGamemode(),
+        time = CurTime(),
+    }))
+end)
+
+MsgN("[gmod_mcp] bridge loaded in realm " .. REALM)

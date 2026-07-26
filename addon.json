@@ -1,0 +1,6 @@
+{
+  "title": "gmod_mcp",
+  "type": "tool",
+  "tags": ["build"],
+  "ignore": ["server/*", "docs/*", ".git/*"]
+}
