@@ -38,6 +38,22 @@ export function consoleLogPath(gmodDir: string): string {
 }
 
 /**
+ * Resolves a path the in-game bridge reported. GMod's file library is confined
+ * to garrysmod/data, so anything absolute or climbing out of it is a bug.
+ */
+export function dataPath(gmodDir: string, relative: string): string {
+  const normalized = relative.replace(/\\/g, "/");
+  if (
+    normalized === "" ||
+    path.isAbsolute(normalized) ||
+    normalized.split("/").includes("..")
+  ) {
+    throw new Error(`bridge returned a path outside data/: ${relative}`);
+  }
+  return path.join(gmodDir, "data", normalized);
+}
+
+/**
  * Translates an on-disk Lua path into the path GMod mounts it at.
  * `.../addons/foo/lua/autorun/x.lua` -> `autorun/x.lua`
  */

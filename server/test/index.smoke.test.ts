@@ -35,13 +35,14 @@ function textOf(result: any): string {
 }
 
 describe("gmod-mcp server over stdio", () => {
-  it("registers exactly the five planned tools", async () => {
+  it("registers exactly the six planned tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "gmod_cmd",
       "gmod_log",
       "gmod_lua",
       "gmod_reload",
+      "gmod_screenshot",
       "gmod_status",
     ]);
   });
@@ -67,6 +68,15 @@ describe("gmod-mcp server over stdio", () => {
       await client.callTool({ name: "gmod_log", arguments: { lines: 10 } }),
     );
     expect(out).toMatch(/-condebug/);
+  });
+
+  it("answers gmod_screenshot with a transport error when the client realm is dead", async () => {
+    const result = await client.callTool({
+      name: "gmod_screenshot",
+      arguments: { timeout_ms: 1000 },
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/not alive/i);
   });
 
   it("rejects a gmod_reload path that is not inside a lua directory", async () => {

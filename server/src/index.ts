@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -13,6 +14,7 @@ import {
 import { logInfo, readLog, waitForLine } from "./console-log.js";
 import {
   consoleLogPath,
+  dataPath,
   REALMS,
   resolveGmodDir,
   toMountedLuaPath,
@@ -45,15 +47,19 @@ function reply(body: string, isError = false) {
   return { content: [{ type: "text" as const, text }], isError };
 }
 
+function bridgeError(err: unknown) {
+  if (err instanceof BridgeUnavailableError || err instanceof BridgeTimeoutError) {
+    return reply(err.message, true);
+  }
+  return reply(`error: ${(err as Error).message}`, true);
+}
+
 /** Bridge transport failures are tool errors; Lua errors are ordinary results. */
 async function callBridge(fn: () => Promise<string>) {
   try {
     return reply(await fn());
   } catch (err) {
-    if (err instanceof BridgeUnavailableError || err instanceof BridgeTimeoutError) {
-      return reply(err.message, true);
-    }
-    return reply(`error: ${(err as Error).message}`, true);
+    return bridgeError(err);
   }
 }
 
@@ -225,6 +231,76 @@ server.registerTool(
         await bridge.request(realm as Realm, { op: "include", path: mounted }),
       ),
     );
+  },
+);
+
+server.registerTool(
+  "gmod_screenshot",
+  {
+    title: "Screenshot the game",
+    description:
+      "Capture the game window as an image and return it. Rendering only exists " +
+      "in the client realm, so this never works on a headless dedicated server. " +
+      "The capture happens on the next rendered frame; a minimised or paused game " +
+      "returns an error instead of an image. png is lossless but roughly ten " +
+      "times the payload of jpeg — prefer jpeg unless exact pixels matter.",
+    inputSchema: {
+      format: z.enum(["jpeg", "png"]).default("jpeg"),
+      quality: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .default(70)
+        .describe("JPEG quality, ignored for png"),
+      timeout_ms: z.number().int().min(1000).max(60_000).default(15_000),
+    },
+  },
+  async ({ format, quality, timeout_ms }) => {
+    let res: BridgeResponse;
+    try {
+      res = await bridge.request("cl", { op: "screenshot", format, quality }, timeout_ms);
+    } catch (err) {
+      return bridgeError(err);
+    }
+    if (!res.ok || res.path === undefined) {
+      return reply(renderResponse(res), true);
+    }
+
+    let file: string;
+    try {
+      file = dataPath(GMOD_DIR, res.path);
+    } catch (err) {
+      return reply((err as Error).message, true);
+    }
+
+    let image: Buffer;
+    try {
+      image = fs.readFileSync(file);
+    } catch (err) {
+      return reply(`screenshot was captured but ${file} is unreadable: ${(err as Error).message}`, true);
+    } finally {
+      try {
+        fs.rmSync(file);
+      } catch {
+        // leaving a stale screenshot behind is harmless; the bridge purges on load
+      }
+    }
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `${res.width}x${res.height} ${format}, ${image.length} bytes`,
+        },
+        {
+          type: "image" as const,
+          data: image.toString("base64"),
+          mimeType: format === "png" ? "image/png" : "image/jpeg",
+        },
+      ],
+      isError: false,
+    };
   },
 );
 

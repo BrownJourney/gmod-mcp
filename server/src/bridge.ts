@@ -18,13 +18,19 @@ export interface BridgeResponse {
   result?: string;
   output?: string;
   error?: string;
+  /** Screenshots only: the written file, relative to garrysmod/data. */
+  path?: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
 }
 
 export type BridgeRequest =
   | { op: "ping" }
   | { op: "lua"; code: string }
   | { op: "cmd"; cmd: string }
-  | { op: "include"; path: string };
+  | { op: "include"; path: string }
+  | { op: "screenshot"; format: "jpeg" | "png"; quality: number };
 
 export class BridgeUnavailableError extends Error {}
 export class BridgeTimeoutError extends Error {}

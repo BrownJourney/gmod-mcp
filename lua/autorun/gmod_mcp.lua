@@ -7,10 +7,12 @@ local ROOT = "gmod_mcp/" .. REALM
 local IN_DIR = ROOT .. "/in"
 local OUT_DIR = ROOT .. "/out"
 local DONE_DIR = ROOT .. "/done"
+local SHOT_DIR = ROOT .. "/shots"
 
 local POLL_INTERVAL = 0.1
 local HEARTBEAT_INTERVAL = 1
 local MAX_TABLE_KEYS = 32
+local SHOT_TIMEOUT = 10
 
 local function ensureDirs()
     file.CreateDir("gmod_mcp")
@@ -18,6 +20,7 @@ local function ensureDirs()
     file.CreateDir(IN_DIR)
     file.CreateDir(OUT_DIR)
     file.CreateDir(DONE_DIR)
+    file.CreateDir(SHOT_DIR)
 end
 
 -- Leftovers from a previous session must never be executed.
@@ -131,6 +134,60 @@ local function respond(id, response)
     file.Write(DONE_DIR .. "/" .. id .. ".json", "1")
 end
 
+-- render.Capture only works inside a render pass, so the answer is deferred to
+-- the next PostRender. Returns nil to tell handle() not to answer right away.
+local function runScreenshot(id, request)
+    if not CLIENT then
+        return { ok = false, error = "screenshot exists in the client realm only, use realm cl" }
+    end
+
+    local format = request.format == "png" and "png" or "jpeg"
+    local quality = math.Clamp(tonumber(request.quality) or 70, 1, 100)
+    local hookName = "gmod_mcp_shot_" .. id
+    local answered = false
+
+    hook.Add("PostRender", hookName, function()
+        hook.Remove("PostRender", hookName)
+        if answered then return end
+        answered = true
+
+        local w, h = ScrW(), ScrH()
+        local ok, data = pcall(render.Capture, {
+            format = format,
+            x = 0,
+            y = 0,
+            w = w,
+            h = h,
+            quality = quality,
+        })
+        if not ok or not data then
+            respond(id, { ok = false, error = "render.Capture failed: " .. tostring(data) })
+            return
+        end
+
+        local shotPath = SHOT_DIR .. "/" .. id .. "." .. (format == "png" and "png" or "jpg")
+        file.Write(shotPath, data)
+        respond(id, {
+            ok = true,
+            result = string.format("%dx%d %s, %d bytes", w, h, format, #data),
+            path = shotPath,
+            width = w,
+            height = h,
+            bytes = #data,
+        })
+    end)
+
+    -- A minimised or otherwise non-rendering game never fires PostRender.
+    timer.Simple(SHOT_TIMEOUT, function()
+        if answered then return end
+        answered = true
+        hook.Remove("PostRender", hookName)
+        respond(id, { ok = false, error = "no frame was rendered within " .. SHOT_TIMEOUT .. "s" })
+    end)
+
+    return nil
+end
+
 local function handle(name)
     local id = string.sub(name, 1, -6) -- strip ".json"
     local raw = file.Read(IN_DIR .. "/" .. name, "DATA")
@@ -153,16 +210,22 @@ local function handle(name)
         response = runCmd(request.cmd or "")
     elseif op == "include" then
         response = runInclude(request.path or "")
+    elseif op == "screenshot" then
+        response = runScreenshot(id, request)
     else
         response = { ok = false, error = "unknown op: " .. tostring(op) }
     end
-    respond(id, response)
+    -- nil means the handler answers on its own later.
+    if response ~= nil then
+        respond(id, response)
+    end
 end
 
 ensureDirs()
 purge(IN_DIR)
 purge(OUT_DIR)
 purge(DONE_DIR)
+purge(SHOT_DIR)
 
 timer.Create("gmod_mcp_poll", POLL_INTERVAL, 0, function()
     local files = file.Find(IN_DIR .. "/*.json", "DATA")

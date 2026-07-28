@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   consoleLogPath,
+  dataPath,
   findGmodDir,
   realmDir,
   resolveGmodDir,
@@ -48,6 +49,28 @@ describe("realmDir and consoleLogPath", () => {
     expect(consoleLogPath("C:/gm/garrysmod").replace(/\\/g, "/")).toBe(
       "C:/gm/garrysmod/console.log",
     );
+  });
+});
+
+describe("dataPath", () => {
+  it("resolves a bridge path against garrysmod/data", () => {
+    expect(
+      dataPath("C:/gm/garrysmod", "gmod_mcp/cl/shots/abc.jpg").replace(/\\/g, "/"),
+    ).toBe("C:/gm/garrysmod/data/gmod_mcp/cl/shots/abc.jpg");
+  });
+
+  it("rejects a path that climbs out of data", () => {
+    expect(() => dataPath("C:/gm/garrysmod", "gmod_mcp/../../cfg/x.txt")).toThrow(
+      /outside data/,
+    );
+  });
+
+  it("rejects an absolute path", () => {
+    expect(() => dataPath("C:/gm/garrysmod", "/etc/passwd")).toThrow(/outside data/);
+  });
+
+  it("rejects an empty path", () => {
+    expect(() => dataPath("C:/gm/garrysmod", "")).toThrow(/outside data/);
   });
 });
 

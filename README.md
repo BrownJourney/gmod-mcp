@@ -123,6 +123,7 @@ On Windows, write paths in JSON with forward slashes or doubled backslashes —
 | `gmod_cmd` | Runs a console command; read its output with `gmod_log` |
 | `gmod_log` | Tails `console.log`, filters by regex, or blocks until a line appears |
 | `gmod_reload` | Reloads one Lua file of an addon by its path on disk |
+| `gmod_screenshot` | Captures the game window and returns it as an image |
 
 ## Configuration
 
@@ -134,6 +135,10 @@ On Windows, write paths in JSON with forward slashes or doubled backslashes —
 - The `sv` realm only exists when you control the server. Joining someone else's
   dedicated server leaves you the `cl` realm only.
 - Console command output cannot be captured from Lua; read it from the log.
+- `gmod_screenshot` renders, so it is client-only and needs the game to be drawing
+  frames. A minimised or paused game answers with an error after ten seconds. The
+  image is taken at the game's own resolution; `png` is lossless but about ten
+  times the payload of `jpeg`, which some clients refuse to carry.
 - GMod blocks a number of console commands from Lua — `sv_cheats` is one. The
   command still reports as sent and the console logs
   `game.ConsoleCommand blocked! (sv_cheats)`. Confirm the effect with `gmod_lua`
