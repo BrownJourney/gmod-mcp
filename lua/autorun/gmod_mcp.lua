@@ -79,8 +79,14 @@ local function runLua(code)
     rawset(env, "MsgN", rawget(env, "print"))
 
     local chunk, compileError = CompileString(code, "gmod_mcp", false)
-    if not chunk then
-        return { ok = false, error = tostring(compileError), output = table.concat(out) }
+    -- With handleError=false, CompileString returns the compile error string
+    -- instead of nil. Never pass that string to setfenv.
+    if type(chunk) ~= "function" then
+        return {
+            ok = false,
+            error = tostring(compileError or chunk),
+            output = table.concat(out),
+        }
     end
 
     setfenv(chunk, env)
@@ -201,19 +207,24 @@ local function handle(name)
     end
 
     local response
-    local op = request.op
-    if op == "ping" then
-        response = { ok = true, result = "pong" }
-    elseif op == "lua" then
-        response = runLua(request.code or "")
-    elseif op == "cmd" then
-        response = runCmd(request.cmd or "")
-    elseif op == "include" then
-        response = runInclude(request.path or "")
-    elseif op == "screenshot" then
-        response = runScreenshot(id, request)
-    else
-        response = { ok = false, error = "unknown op: " .. tostring(op) }
+    local ok, dispatchError = pcall(function()
+        local op = request.op
+        if op == "ping" then
+            response = { ok = true, result = "pong" }
+        elseif op == "lua" then
+            response = runLua(request.code or "")
+        elseif op == "cmd" then
+            response = runCmd(request.cmd or "")
+        elseif op == "include" then
+            response = runInclude(request.path or "")
+        elseif op == "screenshot" then
+            response = runScreenshot(id, request)
+        else
+            response = { ok = false, error = "unknown op: " .. tostring(op) }
+        end
+    end)
+    if not ok then
+        response = { ok = false, error = tostring(dispatchError) }
     end
     -- nil means the handler answers on its own later.
     if response ~= nil then
