@@ -246,13 +246,42 @@ timer.Create("gmod_mcp_poll", POLL_INTERVAL, 0, function()
     end
 end)
 
-timer.Create("gmod_mcp_heartbeat", HEARTBEAT_INTERVAL, 0, function()
-    file.Write(ROOT .. "/alive.json", util.TableToJSON({
+hook.Run( "gmod_mcp.CloseHeartbeat" )
+
+local heartbeatFile
+local heartbeatSize = 512
+
+--- Closes the heartbeat handle before shutdown or replacement during Lua refresh.
+local function CloseHeartbeat()
+    if ( !heartbeatFile ) then return end
+
+    heartbeatFile:Close()
+    heartbeatFile = nil
+end
+
+--- Updates the heartbeat in place without repeatedly truncating and closing it, which triggers costly filesystem rescans on Windows servers.
+local function WriteHeartbeat()
+    if ( !heartbeatFile ) then
+        heartbeatFile = file.Open( ROOT .. "/alive.json", "wb", "DATA" )
+    end
+
+    if ( !heartbeatFile ) then return end
+
+    local payload = util.TableToJSON( {
         realm = REALM,
         map = game.GetMap(),
         gamemode = engine.ActiveGamemode(),
         time = CurTime(),
-    }))
-end)
+    } )
+
+    heartbeatSize = math.max( heartbeatSize, #payload )
+    heartbeatFile:Seek( 0 )
+    heartbeatFile:Write( payload .. string.rep( " ", heartbeatSize - #payload ) )
+    heartbeatFile:Flush()
+end
+
+hook.Add( "gmod_mcp.CloseHeartbeat", "gmod_mcp.heartbeat", CloseHeartbeat )
+hook.Add( "ShutDown", "gmod_mcp.heartbeat", CloseHeartbeat )
+timer.Create( "gmod_mcp_heartbeat", HEARTBEAT_INTERVAL, 0, WriteHeartbeat )
 
 MsgN("[gmod_mcp] bridge loaded in realm " .. REALM)
